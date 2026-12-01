@@ -944,7 +944,7 @@ async function checkMonthlyPlaylistStatus() {
         const status = await response.json();
 
         if (status.alreadyCreated) {
-            button.textContent = "♫ PLAYLIST CREATED — OPEN IN SPOTIFY";
+            button.textContent = "► PLAYLIST CREATED — OPEN IN SPOTIFY";
             button.classList.add("created");
             button.disabled = false;
 
@@ -953,18 +953,18 @@ async function checkMonthlyPlaylistStatus() {
             };
 
         } else if (status.unlocked) {
-            button.textContent = "♫ MONTHLY PLAYLIST — UNLOCKED";
+            button.textContent = "♫ CREATE YOUR MONTHLY PLAYLIST";
             button.classList.add("unlocked");
             button.disabled = true;
 
         } else {
-            button.textContent = "♫ MONTHLY PLAYLIST — LOCKED";
+            button.textContent = "♫ MONTHLY PLAYLIST LOCKED";
             button.disabled = true;
         }
 
     } catch (error) {
         console.error("Monthly playlist status:", error);
-        button.textContent = "♫ PLAYLIST STATUS UNAVAILABLE";
+        button.textContent = "PLAYLIST STATUS UNAVAILABLE";
         button.disabled = true;
     }
 }
