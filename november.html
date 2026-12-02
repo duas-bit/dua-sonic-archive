@@ -7,6 +7,7 @@
 <title>Dua's Sonic Archive | November</title>
 
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/astronomy-engine@2.1.19/astronomy.browser.min.js"></script>
 
 <style>
 * { box-sizing: border-box; }
@@ -569,10 +570,10 @@ main {
 </main>
 
 <script>
+const API_URL = "https://script.google.com/macros/s/AKfycbwJlk4VZMF5Nj655_IewCluMYDVtQ0QVan7v2dQwEkel6VbjfLHQ6zc_B8-KqFAdYqjig/exec";
+
 const params = new URLSearchParams(window.location.search);
 
-// Use the year selected in SoundSpace.
-// If opened directly, default to the actual calendar year.
 const requestedYear = Number(params.get("year"));
 const currentYear = new Date().getFullYear();
 
@@ -582,7 +583,7 @@ const year = Number.isInteger(requestedYear) &&
     ? requestedYear
     : currentYear;
 
-const month = 10; // November
+const month = 10; // November (January = 0, December = 11)
 
 const monthName = new Date(year, month, 1)
     .toLocaleString("en-CA", { month: "long" });
@@ -629,79 +630,130 @@ for (let i = 0; i < firstDay; i++) {
 }
 
 function getMoonPhase(day) {
-    const date = new Date(Date.UTC(year, month, day, 12));
-    const julianDate = date.getTime() / 86400000 + 2440587.5;
 
-    const lunarCycle = 29.530588853;
-    const referenceNewMoon = 2451550.1;
+    // Create the date at 12:00 p.m. Calgary time.
+    const utcNoonGuess = new Date(
+        Date.UTC(year, month, day, 12)
+    );
 
-    const age = (
-        (julianDate - referenceNewMoon) % lunarCycle
-        + lunarCycle
-    ) % lunarCycle;
+    // Find Calgary's UTC offset for this particular date.
+    const timezoneParts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Edmonton",
+        timeZoneName: "shortOffset"
+    }).formatToParts(utcNoonGuess);
 
-    const progress = age / lunarCycle;
+    const timezoneName = timezoneParts.find(
+        part => part.type === "timeZoneName"
+    ).value;
 
-    if (progress < 0.03 || progress >= 0.97) return 0;
-    if (progress < 0.22) return 1;
-    if (progress < 0.28) return 2;
-    if (progress < 0.47) return 3;
-    if (progress < 0.53) return 4;
-    if (progress < 0.72) return 5;
-    if (progress < 0.78) return 6;
+    const match = timezoneName.match(
+        /GMT([+-])(\d{1,2})(?::(\d{2}))?/
+    );
 
-    return 7;
+    const sign = match[1] === "-" ? -1 : 1;
+    const offsetMinutes = sign * (
+        Number(match[2]) * 60 +
+        Number(match[3] || 0)
+    );
+
+    // Convert Calgary noon into the correct UTC instant.
+    const calgaryNoon = new Date(
+        Date.UTC(year, month, day, 12) -
+        offsetMinutes * 60 * 1000
+    );
+
+    // Calculate the actual astronomical lunar phase.
+    let phaseAngle = Astronomy.MoonPhase(calgaryNoon);
+
+    phaseAngle = (phaseAngle + 360) % 360;
+
+    // Convert the phase angle into one of our eight moon icons.
+    return Math.floor((phaseAngle + 22.5) / 45) % 8;
 }
 
-// Build the calendar and automatically derive each date's status.
-for (let day = 1; day <= daysInMonth; day++) {
+// Retrieve actual daily statuses from Google Sheets.
+async function buildCalendar() {
+    let calendarStatuses = {};
 
-    const dateKey =
-        `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    try {
+        const response = await fetch(
+            `${API_URL}?action=monthlyCalendar&year=${year}&month=${month + 1}`
+        );
 
-    const cell = document.createElement("div");
-    cell.className = "day";
+        if (!response.ok) {
+            throw new Error("Calendar request failed.");
+        }
 
-    let status;
+        const calendarData = await response.json();
 
-    if (dateKey > todayDate) {
-        status = "upcoming";
-        cell.classList.add("future");
+        if (calendarData.error) {
+            throw new Error(calendarData.error);
+        }
 
-    } else if (dateKey < firstCollectionDate) {
-        status = "no-music";
-        cell.classList.add("no-music");
+        calendarStatuses = calendarData.statuses || {};
 
-    } else if (dateKey === todayDate) {
-        status = "today";
-        cell.classList.add("today");
-
-    } else {
-        status = "logged";
-        cell.classList.add("completed");
+    } catch (error) {
+        console.error("Calendar status:", error);
     }
 
-    const phase = getMoonPhase(day);
+    // Build the calendar using the actual daily statuses.
+    for (let day = 1; day <= daysInMonth; day++) {
 
-    cell.innerHTML = `
-        <span>${day}</span>
-        <div class="moon phase-${phase}"></div>
-    `;
+        const dateKey =
+            `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 
-    cell.title = `${dateKey} — ${status.replace("-", " ").toUpperCase()}`;
+        const cell = document.createElement("div");
+        cell.className = "day";
 
-    // Future dates cannot be opened.
-    if (status !== "upcoming") {
-        cell.style.cursor = "pointer";
+        let status;
 
-        cell.addEventListener("click", () => {
-            window.location.href = `entry.html?date=${dateKey}`;
-        });
+        if (dateKey > todayDate) {
+            status = "upcoming";
+            cell.classList.add("future");
+
+        } else if (dateKey < firstCollectionDate) {
+            status = "no-music";
+            cell.classList.add("no-music");
+
+        } else if (dateKey === todayDate) {
+            status = "today";
+            cell.classList.add("today");
+
+        } else {
+            status = calendarStatuses[dateKey] || "unknown";
+
+            if (status === "no-music") {
+                cell.classList.add("no-music");
+
+            } else if (status === "logged") {
+                cell.classList.add("completed");
+            }
+        }
+
+        const phase = getMoonPhase(day);
+
+        cell.innerHTML = `
+            <span>${day}</span>
+            <div class="moon phase-${phase}"></div>
+        `;
+
+        cell.title =
+            `${dateKey} — ${status.replace("-", " ").toUpperCase()}`;
+
+        // Future dates cannot be opened.
+        if (status !== "upcoming") {
+            cell.style.cursor = "pointer";
+
+            cell.addEventListener("click", () => {
+                window.location.href = `entry.html?date=${dateKey}`;
+            });
+        }
+
+        calendar.appendChild(cell);
     }
-
-    calendar.appendChild(cell);
 }
-</script>
+
+buildCalendar();
 </script>
 
 <div class="lunar-landing">
@@ -927,45 +979,71 @@ for (let day = 1; day <= daysInMonth; day++) {
 
 </div>
 <script>
-const API_URL = "https://script.google.com/macros/s/AKfycbwJlk4VZMF5Nj655_IewCluMYDVtQ0QVan7v2dQwEkel6VbjfLHQ6zc_B8-KqFAdYqjig/exec";
+
+const playlistButton = document.getElementById("playlist-button");
+
+function showCreatedPlaylist(playlistUrl) {
+    playlistButton.textContent = "► PLAYLIST CREATED — OPEN IN SPOTIFY";
+    playlistButton.classList.remove("unlocked");
+    playlistButton.classList.add("created");
+    playlistButton.disabled = false;
+
+    playlistButton.onclick = () => {
+        window.location.href = playlistUrl;
+    };
+}
+
+async function createMonthlyPlaylist() {
+    playlistButton.disabled = true;
+    playlistButton.textContent = "♫ CREATING YOUR PLAYLIST...";
+
+    try {
+        const response = await fetch(
+            `${API_URL}?action=createMonthlyPlaylist&year=${year}&month=${month + 1}`
+        );
+
+        const result = await response.json();
+
+        if (!result.success || !result.playlistUrl) {
+            throw new Error(result.error || "Playlist creation failed.");
+        }
+
+        showCreatedPlaylist(result.playlistUrl);
+
+    } catch (error) {
+        console.error("Playlist creation:", error);
+        playlistButton.textContent = "PLAYLIST CREATION FAILED — TRY AGAIN";
+        playlistButton.disabled = false;
+        playlistButton.onclick = createMonthlyPlaylist;
+    }
+}
 
 async function checkMonthlyPlaylistStatus() {
-    const button = document.getElementById("playlist-button");
-
     try {
         const response = await fetch(
             `${API_URL}?action=monthlyStatus&year=${year}&month=${month + 1}`
         );
 
-        if (!response.ok) {
-            throw new Error("Status request failed.");
-        }
-
         const status = await response.json();
 
         if (status.alreadyCreated) {
-            button.textContent = "► PLAYLIST CREATED — OPEN IN SPOTIFY";
-            button.classList.add("created");
-            button.disabled = false;
-
-            button.onclick = () => {
-                window.open(status.playlistUrl, "_blank");
-            };
+            showCreatedPlaylist(status.playlistUrl);
 
         } else if (status.unlocked) {
-            button.textContent = "♫ CREATE YOUR MONTHLY PLAYLIST";
-            button.classList.add("unlocked");
-            button.disabled = true;
+            playlistButton.textContent = "♫ CREATE YOUR MONTHLY PLAYLIST";
+            playlistButton.classList.add("unlocked");
+            playlistButton.disabled = false;
+            playlistButton.onclick = createMonthlyPlaylist;
 
         } else {
-            button.textContent = "♫ MONTHLY PLAYLIST LOCKED";
-            button.disabled = true;
+            playlistButton.textContent = "♫ MONTHLY PLAYLIST LOCKED";
+            playlistButton.disabled = true;
         }
 
     } catch (error) {
         console.error("Monthly playlist status:", error);
-        button.textContent = "PLAYLIST STATUS UNAVAILABLE";
-        button.disabled = true;
+        playlistButton.textContent = "PLAYLIST STATUS UNAVAILABLE";
+        playlistButton.disabled = true;
     }
 }
 
