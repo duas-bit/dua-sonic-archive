@@ -671,9 +671,58 @@ function getMoonPhase(day) {
     return Math.floor((phaseAngle + 22.5) / 45) % 8;
 }
 
-// Retrieve actual daily statuses from Google Sheets.
-async function buildCalendar() {
-    let calendarStatuses = {};
+
+// Build the calendar immediately, without waiting for the API.
+for (let day = 1; day <= daysInMonth; day++) {
+
+    const dateKey =
+        `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+    const cell = document.createElement("div");
+    cell.className = "day";
+    cell.dataset.date = dateKey;
+
+    let status;
+
+    if (dateKey > todayDate) {
+        status = "upcoming";
+        cell.classList.add("future");
+
+    } else if (dateKey < firstCollectionDate) {
+        status = "no-music";
+        cell.classList.add("no-music");
+
+    } else if (dateKey === todayDate) {
+        status = "today";
+        cell.classList.add("today");
+
+    } else {
+        status = "logged";
+        cell.classList.add("completed");
+    }
+
+    const phase = getMoonPhase(day);
+
+    cell.innerHTML = `
+        <span>${day}</span>
+        <div class="moon phase-${phase}"></div>
+    `;
+
+    cell.title = `${dateKey} — ${status.replace("-", " ").toUpperCase()}`;
+
+    if (status !== "upcoming") {
+        cell.style.cursor = "pointer";
+
+        cell.addEventListener("click", () => {
+            window.location.href = `entry.html?date=${dateKey}`;
+        });
+    }
+
+    calendar.appendChild(cell);
+}
+
+// Load actual listening statuses in the background.
+async function updateCalendarStatuses() {
 
     try {
         const response = await fetch(
@@ -681,79 +730,48 @@ async function buildCalendar() {
         );
 
         if (!response.ok) {
-            throw new Error("Calendar request failed.");
+            throw new Error("Calendar status request failed.");
         }
 
         const calendarData = await response.json();
+        const statuses = calendarData.statuses || {};
 
-        if (calendarData.error) {
-            throw new Error(calendarData.error);
-        }
+        document.querySelectorAll("#calendar .day[data-date]").forEach(cell => {
 
-        calendarStatuses = calendarData.statuses || {};
+            const dateKey = cell.dataset.date;
+            const actualStatus = statuses[dateKey];
+
+            // Never override future dates, today, or pre-collection dates.
+            if (
+                cell.classList.contains("future") ||
+                cell.classList.contains("today") ||
+                dateKey < firstCollectionDate
+            ) {
+                return;
+            }
+
+            cell.classList.remove("completed", "no-music");
+
+            if (actualStatus === "no-music") {
+                cell.classList.add("no-music");
+                cell.title = `${dateKey} — NO MUSIC`;
+
+            } else if (actualStatus === "logged") {
+                cell.classList.add("completed");
+                cell.title = `${dateKey} — LOGGED`;
+
+            } else {
+                // Keep the default logged appearance if no status was returned.
+                cell.classList.add("completed");
+            }
+        });
 
     } catch (error) {
         console.error("Calendar status:", error);
     }
-
-    // Build the calendar using the actual daily statuses.
-    for (let day = 1; day <= daysInMonth; day++) {
-
-        const dateKey =
-            `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-
-        const cell = document.createElement("div");
-        cell.className = "day";
-
-        let status;
-
-        if (dateKey > todayDate) {
-            status = "upcoming";
-            cell.classList.add("future");
-
-        } else if (dateKey < firstCollectionDate) {
-            status = "no-music";
-            cell.classList.add("no-music");
-
-        } else if (dateKey === todayDate) {
-            status = "today";
-            cell.classList.add("today");
-
-        } else {
-            status = calendarStatuses[dateKey] || "unknown";
-
-            if (status === "no-music") {
-                cell.classList.add("no-music");
-
-            } else if (status === "logged") {
-                cell.classList.add("completed");
-            }
-        }
-
-        const phase = getMoonPhase(day);
-
-        cell.innerHTML = `
-            <span>${day}</span>
-            <div class="moon phase-${phase}"></div>
-        `;
-
-        cell.title =
-            `${dateKey} — ${status.replace("-", " ").toUpperCase()}`;
-
-        // Future dates cannot be opened.
-        if (status !== "upcoming") {
-            cell.style.cursor = "pointer";
-
-            cell.addEventListener("click", () => {
-                window.location.href = `entry.html?date=${dateKey}`;
-            });
-        }
-
-        calendar.appendChild(cell);
-    }
 }
 
-buildCalendar();
+updateCalendarStatuses();
 </script>
 
 <div class="lunar-landing">
